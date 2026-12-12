@@ -1,0 +1,7 @@
+# dsh-prompt-studio bundle patch.
+# One Host row: the plugin serves /prompt-studio/api for its Settings page and
+# registers the prompt-view tools. The client half is served from ./client.js
+# by the same package name.
+- insert:
+    - id: prompt-studio
+      name: '@local/dsh-prompt-studio'
