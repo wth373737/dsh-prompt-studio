@@ -21,14 +21,15 @@ window.__ModuleLoader__.load({
 
     const API = '/prompt-studio/api'
     const NS = 'prompt-studio'
-    const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace'
+    const MONO =
+      'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", "Sarasa Mono SC", "Noto Sans Mono CJK SC", "Microsoft YaHei Mono", monospace'
     const TAB_KEYS = ['prompt', 'tools', 'diff', 'edit']
 
     /** 中文文案。键集与 EN 完全一致，也与 locale/zh.json 的 page 段一致。 */
     const ZH = {
       title: '提示词工坊',
-      intro: '查看每个模式真正发给模型的系统提示词、分节与工具清单。',
-      presetLabel: '模式',
+      intro: '查看每个预设真正发给模型的系统提示词、分节与工具清单。',
+      presetLabel: '预设（模式）',
       refresh: '刷新',
       retry: '重试',
       loading: '读取中…',
@@ -36,7 +37,7 @@ window.__ModuleLoader__.load({
       errNetwork: '无法连接宿主：请求没有到达 /prompt-studio/api。',
       loadFailedRoute:
         '这个 profile 没有提供 /prompt-studio/api：宿主侧缺 agentPresets、systemPrompt 或 webServer 服务。',
-      presetEmpty: '没有可用模式。',
+      presetEmpty: '没有可用预设。',
       badgeDefault: '默认',
       badgeBroken: '已损坏',
       badgePersona: 'persona',
@@ -62,14 +63,17 @@ window.__ModuleLoader__.load({
       notesTitle: '提示',
       toolsNote: '工具 schema 全文由模型单独接收，这里只显示名称与首行描述。',
       toolsTitle: '工具',
-      toolsEmpty: '该模式没有可见工具。',
+      toolsEmpty: '该预设没有可见工具。',
+      toolsFilter: '过滤工具名或描述',
+      toolsMatch: '匹配',
+      toolsNoMatch: '没有匹配的工具。',
       toolDescEmpty: '（没有描述）',
       deferredCount: '其中延迟加载',
       diffA: 'A',
       diffB: 'B',
       diffRun: '对比',
       diffRunning: '对比中…',
-      diffSamePreset: 'A 与 B 是同一个模式；选两个不同的模式才能看出差异。',
+      diffSamePreset: 'A 与 B 是同一个预设；选两个不同的预设才能看出差异。',
       diffSummary: '汇总',
       sChanged: '文本变化',
       sOnlyA: '仅 A 有',
@@ -85,13 +89,13 @@ window.__ModuleLoader__.load({
       colA: 'A',
       colB: 'B',
       noSide: '（这一侧没有）',
-      diffIdentical: '两个模式的分节完全一致。',
-      diffToolsIdentical: '两个模式的工具集合一致。',
+      diffIdentical: '两个预设的分节完全一致。',
+      diffToolsIdentical: '两个预设的工具集合一致。',
       bothTools: '两边都有',
       editNoEditor: '本 profile 没有 configEditor，编辑不可用',
       editNoEditorHint: '可以在 profile 的 bundle 层用 patch 覆盖 preset 行来改 persona。',
-      editNotHosted: '该模式的提示词由组件自身提供，无法在此编辑',
-      editNotHostedHint: '该模式在 profile 覆盖层里没有 dsh-persona 行。',
+      editNotHosted: '该预设的提示词由组件自身提供，无法在此编辑',
+      editNotHostedHint: '该预设在 profile 覆盖层里没有 dsh-persona 行。',
       personaPrefix: 'persona 前缀',
       personaSuffixReadonly: 'persona 后缀（只读）',
       save: '保存',
@@ -101,9 +105,9 @@ window.__ModuleLoader__.load({
       editUnchanged: '与当前生效值一致',
       warnScope: '修改只影响之后新建的会话，已进行中的会话保持它启动时的版本。',
       warnComplete:
-        'complete 模式（minimal / chat-zh）把它作为唯一系统提示词，其余分节会被丢弃。',
+        'complete 预设（minimal / chat-zh）把它作为唯一系统提示词，其余分节会被丢弃。',
       editPrefixEmpty: '（当前前缀为空）',
-      brokenDetail: '该模式在宿主侧标记为 broken',
+      brokenDetail: '该预设在宿主侧标记为 broken',
       apiMismatch: '宿主返回的数据形状与预期不符。',
     }
 
@@ -147,6 +151,9 @@ window.__ModuleLoader__.load({
         'The model receives full tool schemas separately; only names and first-line descriptions are shown here.',
       toolsTitle: 'Tools',
       toolsEmpty: 'This preset exposes no tools.',
+      toolsFilter: 'Filter by tool name or description',
+      toolsMatch: 'match',
+      toolsNoMatch: 'No tools match the filter.',
       toolDescEmpty: '(no description)',
       deferredCount: 'deferred',
       diffA: 'A',
@@ -235,6 +242,28 @@ window.__ModuleLoader__.load({
     function clip(value, max) {
       const text = asString(value)
       return text.length > max ? `${text.slice(0, max)}…` : text
+    }
+
+    /**
+     * 汇总计数：宿主下发的 counts 优先，缺失时从已下发的 sections / tools
+     * 自算。`same` 曾经只靠宿主给，客户端兜底成 0，导致「相同」恒为 0。
+     */
+    function countByStatus(counts, key, status, list) {
+      const declared = counts && typeof counts === 'object' ? counts[key] : undefined
+      if (typeof declared === 'number' && !Number.isNaN(declared)) return declared
+      const rows = Array.isArray(list) ? list : []
+      let total = 0
+      for (let index = 0; index < rows.length; index += 1) {
+        if (asString(rows[index] && rows[index].status) === status) total += 1
+      }
+      return total
+    }
+
+    /** 计数徽标用的总数：counts 缺字段时退回列表长度。 */
+    function countTotal(counts, key, list) {
+      const declared = counts && typeof counts === 'object' ? counts[key] : undefined
+      if (typeof declared === 'number' && !Number.isNaN(declared)) return declared
+      return Array.isArray(list) ? list.length : 0
     }
 
     function findPreset(presets, id) {
@@ -329,7 +358,7 @@ window.__ModuleLoader__.load({
         padding: '3px 6px',
         fontSize: 12,
         maxWidth: 260,
-        outline: 'none',
+        // 不再写 outline:'none'：焦点环交回浏览器，键盘可见性优先。
       },
       button: {
         border: '1px solid var(--dsw-alias-border-l2)',
@@ -345,7 +374,8 @@ window.__ModuleLoader__.load({
       primary: {
         border: '1px solid var(--dsw-alias-button-primary-fill)',
         background: 'var(--dsw-alias-button-primary-fill)',
-        color: 'var(--dsw-alias-label-on-color)',
+        // 落在主色块上必须用反色文字：label-on-color 在深色下是 1.05:1。
+        color: 'var(--dsw-alias-label-primary-inverted)',
         borderRadius: 6,
         padding: '3px 12px',
         fontSize: 12,
@@ -415,6 +445,7 @@ window.__ModuleLoader__.load({
       caret: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 10, width: 10, flex: '0 0 10px' },
       code: {
         fontFamily: MONO,
+        fontVariantLigatures: 'none',
         fontSize: 12,
         color: 'var(--dsw-alias-label-primary)',
         background: 'var(--dsw-alias-markdown-inline-code)',
@@ -439,12 +470,12 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-markdown-code-block)',
         color: 'var(--dsw-alias-label-primary)',
         fontFamily: MONO,
+        fontVariantLigatures: 'none',
         fontSize: 12,
         lineHeight: 1.55,
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
-        maxHeight: 340,
-        overflow: 'auto',
+        // 只保留页面这一层滚动：嵌套 maxHeight/overflow 会做出三层滚动条。
       },
       desc: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, paddingLeft: 18 },
       note: {
@@ -456,8 +487,10 @@ window.__ModuleLoader__.load({
         border: '1px solid var(--dsw-alias-border-l1)',
       },
       warnBar: {
-        color: 'var(--dsw-alias-state-warn-label)',
-        background: 'var(--dsw-alias-state-warn-tertiary)',
+        // 正文用主文字色：state-warn-label 落在 amber 底上只有 2.58:1。
+        // 琥珀只保留边框，不再参与背景。
+        color: 'var(--dsw-alias-label-primary)',
+        background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-state-warn-primary)',
         borderRadius: 6,
         padding: '6px 10px',
@@ -485,9 +518,8 @@ window.__ModuleLoader__.load({
         borderColor: 'var(--dsw-alias-brand-primary)',
       },
       badgeWarn: {
-        color: 'var(--dsw-alias-state-warn-label)',
+        color: 'var(--dsw-alias-label-primary)',
         borderColor: 'var(--dsw-alias-state-warn-primary)',
-        background: 'var(--dsw-alias-state-warn-tertiary)',
       },
       badgeError: {
         color: 'var(--dsw-alias-state-error-primary)',
@@ -498,12 +530,21 @@ window.__ModuleLoader__.load({
         borderColor: 'var(--dsw-alias-state-success-primary)',
       },
       badgeAdded: {
-        color: 'var(--dsw-alias-code-diff-added)',
+        // code-diff-* 是 8%/12% 透明色，当文字色只有 1.07/1.14:1；
+        // 它们只保留在 backgroundColor / borderColor 上。
+        color: 'var(--dsw-alias-label-primary)',
         borderColor: 'var(--dsw-alias-code-diff-added)',
+        background: 'var(--dsw-alias-code-diff-added)',
       },
       badgeDeleted: {
-        color: 'var(--dsw-alias-code-diff-deleted)',
+        color: 'var(--dsw-alias-label-primary)',
         borderColor: 'var(--dsw-alias-code-diff-deleted)',
+        background: 'var(--dsw-alias-code-diff-deleted)',
+      },
+      /** 值为 0 的汇总项：中性灰、不着色。 */
+      badgeZero: {
+        color: 'var(--dsw-alias-label-tertiary)',
+        borderColor: 'var(--dsw-alias-border-l1)',
       },
       summaryBar: {
         display: 'flex',
@@ -514,10 +555,41 @@ window.__ModuleLoader__.load({
         borderRadius: 6,
         background: 'var(--dsw-alias-bg-layer-2)',
         border: '1px solid var(--dsw-alias-border-l1)',
+        position: 'sticky',
+        top: 0,
+        zIndex: 1,
       },
       columns: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, minWidth: 0 },
       column: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
       columnHead: { color: 'var(--dsw-alias-label-tertiary)', fontSize: 11 },
+      /** 块头里的折叠开关：宽度自适应，不和右侧按钮抢位置。 */
+      headToggle: {
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 8,
+        border: 'none',
+        background: 'transparent',
+        color: 'inherit',
+        padding: 0,
+        cursor: 'pointer',
+        font: 'inherit',
+        textAlign: 'left',
+        minWidth: 0,
+      },
+      /** 对比里的逐行文本容器：外层已无 maxHeight，滚动只归页面。 */
+      diffBlock: {
+        whiteSpace: 'normal',
+      },
+      diffLine: {
+        fontFamily: MONO,
+        fontVariantLigatures: 'none',
+        whiteSpace: 'pre-wrap',
+        wordBreak: 'break-word',
+        padding: '0 2px',
+        borderRadius: 2,
+      },
+      diffLineA: { background: 'var(--dsw-alias-code-diff-deleted)' },
+      diffLineB: { background: 'var(--dsw-alias-code-diff-added)' },
       toolHead: { display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' },
       textarea: {
         width: '100%',
@@ -530,9 +602,10 @@ window.__ModuleLoader__.load({
         borderRadius: 6,
         padding: 8,
         fontFamily: MONO,
+        fontVariantLigatures: 'none',
         fontSize: 12,
         lineHeight: 1.55,
-        outline: 'none',
+        // 焦点环交回浏览器（原 outline:'none' 把键盘焦点完全抹掉了）。
       },
       toast: {
         position: 'absolute',
@@ -582,14 +655,18 @@ window.__ModuleLoader__.load({
       const [diffData, setDiffData] = useState(null)
       const [diffError, setDiffError] = useState('')
       const [diffBusy, setDiffBusy] = useState(false)
-      const [diffTick, setDiffTick] = useState(0)
 
       const [draft, setDraft] = useState('')
       const [editError, setEditError] = useState('')
       const [saveBusy, setSaveBusy] = useState(false)
 
       const [toast, setToast] = useState('')
+      const [renderedOpen, setRenderedOpen] = useState(false)
+      const [contextsOpen, setContextsOpen] = useState(false)
+      const [toolQuery, setToolQuery] = useState('')
+      const [copied, setCopied] = useState(false)
       const [openSections, setOpenSections] = useState({})
+      const [openContextRows, setOpenContextRows] = useState({})
       const [openGroups, setOpenGroups] = useState({
         changed: true,
         'only-a': true,
@@ -601,6 +678,7 @@ window.__ModuleLoader__.load({
 
       const cacheRef = useRef({})
       const toastTimer = useRef(0)
+      const copyTimer = useRef(0)
 
       const showToast = useCallback((text) => {
         setToast(text)
@@ -626,6 +704,14 @@ window.__ModuleLoader__.load({
               /* nothing to clean up */
             }
             toastTimer.current = 0
+          }
+          if (copyTimer.current) {
+            try {
+              window.clearTimeout(copyTimer.current)
+            } catch (error) {
+              /* nothing to clean up */
+            }
+            copyTimer.current = 0
           }
         },
         [],
@@ -727,7 +813,7 @@ window.__ModuleLoader__.load({
         return () => {
           cancelled = true
         }
-      }, [tab, diffA, diffB, diffTick, t])
+      }, [tab, diffA, diffB, t])
 
       const presets = roster && Array.isArray(roster.presets) ? roster.presets : []
       const selectedPreset = findPreset(presets, selectedId)
@@ -737,6 +823,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         setDraft(livePrefix)
         setEditError('')
+        setToolQuery('')
       }, [livePrefix, selectedId])
 
       const toggle = useCallback((setter, key) => {
@@ -750,8 +837,21 @@ window.__ModuleLoader__.load({
               throw new Error('clipboard unavailable')
             }
             await navigator.clipboard.writeText(asString(text))
-            showToast(t('copied'))
+            // 就地反馈：按钮自己显示「已复制」2 秒，不只靠右上角 toast。
+            setCopied(true)
+            if (copyTimer.current) {
+              try {
+                window.clearTimeout(copyTimer.current)
+              } catch (error) {
+                /* a missing timer must not break copying */
+              }
+            }
+            copyTimer.current = window.setTimeout(() => {
+              copyTimer.current = 0
+              setCopied(false)
+            }, 2000)
           } catch (error) {
+            setCopied(false)
             showToast(t('copyFailed'))
           }
         },
@@ -829,34 +929,15 @@ window.__ModuleLoader__.load({
         const data = promptData
         const rendered = asString(data.rendered)
         const sections = Array.isArray(data.sections) ? data.sections : []
-        const counts = data.counts && typeof data.counts === 'object' ? data.counts : {}
+        const contexts = Array.isArray(data.contexts) ? data.contexts : []
         const notes = Array.isArray(data.notes) ? data.notes : []
         const children = []
         if (notes.length > 0) children.push(renderWarnBar(notes, 'notes'))
         if (!Array.isArray(data.sections)) {
           children.push(h('div', { key: 'mismatch', style: css.warnBar }, t('apiMismatch')))
         }
-        children.push(
-          h(
-            'div',
-            { key: 'rendered', style: css.block },
-            h(
-              'div',
-              { style: css.blockHead },
-              h('span', { style: css.blockTitle }, t('renderedTitle')),
-              h('span', { style: css.muted }, `${rendered.length} ${t('chars')}`),
-              h('span', { style: css.dim }, `${t('sectionsTitle')} ${asString(counts.sections, sections.length)}`),
-              h('span', { style: css.dim }, `${t('contextsLabel')} ${asString(counts.contexts, 0)}`),
-              h('span', { style: css.dim }, `${t('toolsLabel')} ${asString(counts.tools, 0)}`),
-              h(
-                'button',
-                { style: css.button, onClick: () => void copyRendered(rendered) },
-                t('copy'),
-              ),
-            ),
-            h('pre', { style: css.pre }, rendered !== '' ? rendered : t('sectionNoText')),
-          ),
-        )
+
+        // 分节在前、全文在后：8758 字符的全文会把分节压到首屏折线以下。
         children.push(
           h(
             'div',
@@ -894,6 +975,7 @@ window.__ModuleLoader__.load({
                         key: 'head',
                         type: 'button',
                         style: css.rowHead,
+                        'aria-expanded': open,
                         onClick: () => toggle(setOpenSections, index),
                       },
                       h('span', { style: css.caret }, open ? '▾' : '▸'),
@@ -909,6 +991,91 @@ window.__ModuleLoader__.load({
                 ),
           ),
         )
+
+        if (contexts.length > 0) {
+          // contexts[] 以前只体现为标题行里的一个数字，这里补上可折叠的分组。
+          children.push(
+            h(
+              'div',
+              { key: 'contexts', style: css.block },
+              h(
+                'div',
+                { style: css.blockHead },
+                h(
+                  'button',
+                  {
+                    key: 'toggle',
+                    type: 'button',
+                    style: css.headToggle,
+                    'aria-expanded': contextsOpen,
+                    onClick: () => setContextsOpen((value) => !value),
+                  },
+                  h('span', { style: css.caret }, contextsOpen ? '▾' : '▸'),
+                  h('span', { style: css.blockTitle }, `${t('contextsLabel')} ${contexts.length}`),
+                ),
+              ),
+              contextsOpen
+                ? h(
+                    'div',
+                    { style: css.list },
+                    contexts.map((context, index) => {
+                      const name = asString(context && context.name, `#${index}`)
+                      const text = asString(context && context.text)
+                      const rowKey = `context-${index}`
+                      const rowOpen = openContextRows[rowKey] === true
+                      const head = h(
+                        'button',
+                        {
+                          key: 'head',
+                          type: 'button',
+                          style: css.rowHead,
+                          'aria-expanded': rowOpen,
+                          onClick: () => toggle(setOpenContextRows, rowKey),
+                        },
+                        h('span', { style: css.caret }, rowOpen ? '▾' : '▸'),
+                        h('code', { style: css.code }, name),
+                        h('span', { style: css.summary }, firstLineOf(text) || t('sectionNoText')),
+                      )
+                      const row = [head]
+                      if (rowOpen) row.push(h('pre', { key: 'body', style: css.pre }, text !== '' ? text : t('sectionNoText')))
+                      return h('div', { key: rowKey, style: css.row }, row)
+                    }),
+                  )
+                : null,
+            ),
+          )
+        }
+
+        children.push(
+          h(
+            'div',
+            { key: 'rendered', style: css.block },
+            h(
+              'div',
+              { style: css.blockHead },
+              h(
+                'button',
+                {
+                  key: 'toggle',
+                  type: 'button',
+                  style: css.headToggle,
+                  'aria-expanded': renderedOpen,
+                  title: renderedOpen ? t('collapseAll') : t('expandAll'),
+                  onClick: () => setRenderedOpen((value) => !value),
+                },
+                h('span', { style: css.caret }, renderedOpen ? '▾' : '▸'),
+                h('span', { style: css.blockTitle }, t('renderedTitle')),
+                h('span', { style: css.muted }, `${rendered.length} ${t('chars')}`),
+              ),
+              h(
+                'button',
+                { style: css.button, onClick: () => void copyRendered(rendered) },
+                copied ? t('copied') : t('copy'),
+              ),
+            ),
+            renderedOpen ? h('pre', { key: 'body', style: css.pre }, rendered !== '' ? rendered : t('sectionNoText')) : null,
+          ),
+        )
         return h('div', { style: css.stack }, children)
       }
 
@@ -918,6 +1085,15 @@ window.__ModuleLoader__.load({
           return h('div', { style: css.muted }, promptBusy ? t('loading') : t('presetEmpty'))
         }
         const tools = Array.isArray(promptData.tools) ? promptData.tools : []
+        // 272 条工具下没有过滤等于没法用：名字 + 首行描述的不区分大小写子串匹配。
+        const query = toolQuery.trim().toLowerCase()
+        const shown =
+          query === ''
+            ? tools
+            : tools.filter((tool) => {
+                const haystack = `${asString(tool && tool.name)} ${asString(tool && tool.description)}`.toLowerCase()
+                return haystack.indexOf(query) !== -1
+              })
         let deferred = 0
         for (let index = 0; index < tools.length; index += 1) {
           if (tools[index] && tools[index].deferred === true) deferred += 1
@@ -927,14 +1103,26 @@ window.__ModuleLoader__.load({
           { key: 'head', style: css.blockHead },
           h('span', { style: css.blockTitle }, `${t('toolsTitle')} ${tools.length}`),
           deferred > 0 ? h('span', { style: css.muted }, `${t('deferredCount')} ${deferred}`) : null,
+          h('input', {
+            key: 'filter',
+            type: 'search',
+            style: css.select,
+            value: toolQuery,
+            placeholder: t('toolsFilter'),
+            'aria-label': t('toolsFilter'),
+            onChange: (event) => setToolQuery(event.target.value),
+          }),
+          query !== ''
+            ? h('span', { key: 'match', style: css.muted }, `${t('toolsMatch')} ${shown.length} / ${tools.length}`)
+            : null,
         )
         const list =
-          tools.length === 0
-            ? h('div', { key: 'empty', style: css.muted }, t('toolsEmpty'))
+          shown.length === 0
+            ? h('div', { key: 'empty', style: css.muted }, query === '' ? t('toolsEmpty') : t('toolsNoMatch'))
             : h(
                 'div',
                 { key: 'list', style: css.list },
-                tools.map((tool, index) => {
+                shown.map((tool, index) => {
                   const name = asString(tool && tool.name, `#${index}`)
                   return h(
                     'div',
@@ -949,7 +1137,27 @@ window.__ModuleLoader__.load({
                   )
                 }),
               )
-        return h('div', { style: css.stack }, [h('div', { key: 'note', style: css.note }, t('toolsNote')), head, list])
+        // toolsNote 只作说明，不再占一个色块。
+        return h('div', { style: css.stack }, [h('div', { key: 'note', style: css.muted }, t('toolsNote')), head, list])
+      }
+
+      /**
+       * 逐行标记：A 侧 `-` 前缀 + code-diff-deleted 底色，B 侧 `+` 前缀 +
+       * code-diff-added 底色。这两个 token 只当背景用，当文字色不可读。
+       */
+      function renderDiffText(text, side, emptyText, key) {
+        const value = asString(text)
+        const lines = value === '' ? [asString(emptyText)] : value.split('\n')
+        const lineStyle =
+          side === 'a' ? Object.assign({}, css.diffLine, css.diffLineA) : Object.assign({}, css.diffLine, css.diffLineB)
+        const marker = side === 'a' ? '-' : '+'
+        return h(
+          'div',
+          { key, style: Object.assign({}, css.pre, css.diffBlock) },
+          lines.map((line, index) =>
+            h('div', { key: `line-${index}`, style: lineStyle }, `${marker} ${line === '' ? ' ' : line}`),
+          ),
+        )
       }
 
       function renderDiffSides(row, keyPrefix) {
@@ -958,7 +1166,7 @@ window.__ModuleLoader__.load({
             'div',
             { key: `${keyPrefix}-a`, style: css.column },
             h('div', { style: css.columnHead }, t('colA')),
-            h('pre', { style: css.pre }, asString(row.a) || t('noSide')),
+            renderDiffText(row.a, 'a', t('noSide'), 'body'),
           )
         }
         if (row.status === 'only-b') {
@@ -966,7 +1174,7 @@ window.__ModuleLoader__.load({
             'div',
             { key: `${keyPrefix}-b`, style: css.column },
             h('div', { style: css.columnHead }, t('colB')),
-            h('pre', { style: css.pre }, asString(row.b) || t('noSide')),
+            renderDiffText(row.b, 'b', t('noSide'), 'body'),
           )
         }
         return h(
@@ -976,13 +1184,13 @@ window.__ModuleLoader__.load({
             'div',
             { style: css.column },
             h('div', { style: css.columnHead }, t('colA')),
-            h('pre', { style: css.pre }, asString(row.a) || t('noSide')),
+            renderDiffText(row.a, 'a', t('noSide'), 'body-a'),
           ),
           h(
             'div',
             { style: css.column },
             h('div', { style: css.columnHead }, t('colB')),
-            h('pre', { style: css.pre }, asString(row.b) || t('noSide')),
+            renderDiffText(row.b, 'b', t('noSide'), 'body-b'),
           ),
         )
       }
@@ -997,15 +1205,6 @@ window.__ModuleLoader__.load({
             presetSelect(diffA, setDiffA, 'diff-a', t('diffA')),
             h('span', { style: css.fieldLabel }, t('diffB')),
             presetSelect(diffB, setDiffB, 'diff-b', t('diffB')),
-            h(
-              'button',
-              {
-                style: css.button,
-                disabled: diffBusy || diffA === '' || diffB === '',
-                onClick: () => setDiffTick((value) => value + 1),
-              },
-              diffBusy ? t('diffRunning') : t('diffRun'),
-            ),
           ),
         )
 
@@ -1024,7 +1223,8 @@ window.__ModuleLoader__.load({
 
         const matches = diffData && asString(diffData.a) === asString(diffA) && asString(diffData.b) === asString(diffB)
         if (!matches) {
-          children.push(h('div', { key: 'loading', style: css.muted }, diffBusy ? t('loading') : t('diffRun')))
+          // A/B 一变就自动请求，所以这里是唯一需要表达 busy 的地方。
+          children.push(h('div', { key: 'loading', style: css.muted }, diffBusy ? t('diffRunning') : t('loading')))
           return h('div', { style: css.stack }, children)
         }
 
@@ -1032,17 +1232,30 @@ window.__ModuleLoader__.load({
         const sections = Array.isArray(data.sections) ? data.sections : []
         const tools = Array.isArray(data.tools) ? data.tools : []
         const counts = data.counts && typeof data.counts === 'object' ? data.counts : {}
+        // 计数优先用宿主下发的 counts；缺字段（历史上的 same）从列表自算。
+        const countChanged = countByStatus(counts, 'changed', 'changed', sections)
+        const countOnlyA = countByStatus(counts, 'onlyA', 'only-a', sections)
+        const countOnlyB = countByStatus(counts, 'onlyB', 'only-b', sections)
+        const countSame = countByStatus(counts, 'same', 'same', sections)
+        const countToolsOnlyA = countByStatus(counts, 'toolsOnlyA', 'only-a', tools)
+        const countToolsOnlyB = countByStatus(counts, 'toolsOnlyB', 'only-b', tools)
+        /** 值为 0 的汇总项降为中性灰，非 0 才带语义色。 */
+        const summaryBadge = (key, tone, label, value) => {
+          const text = `${label} ${value}`
+          if (value === 0) return h('span', { key, style: Object.assign({}, css.badge, css.badgeZero) }, text)
+          return h(Badge, { key, tone }, text)
+        }
         children.push(
           h(
             'div',
             { key: 'summary', style: css.summaryBar },
             h('span', { style: css.blockTitle }, t('diffSummary')),
-            h(Badge, { key: 'c', tone: 'warn' }, `${t('sChanged')} ${asString(counts.changed, 0)}`),
-            h(Badge, { key: 'a', tone: 'deleted' }, `${t('sOnlyA')} ${asString(counts.onlyA, 0)}`),
-            h(Badge, { key: 'b', tone: 'added' }, `${t('sOnlyB')} ${asString(counts.onlyB, 0)}`),
-            h(Badge, { key: 's', tone: 'ok' }, `${t('sSame')} ${asString(counts.same, 0)}`),
-            h(Badge, { key: 'ta', tone: 'deleted' }, `${t('sToolsA')} ${asString(counts.toolsOnlyA, 0)}`),
-            h(Badge, { key: 'tb', tone: 'added' }, `${t('sToolsB')} ${asString(counts.toolsOnlyB, 0)}`),
+            summaryBadge('c', 'warn', t('sChanged'), countChanged),
+            summaryBadge('a', 'deleted', t('sOnlyA'), countOnlyA),
+            summaryBadge('b', 'added', t('sOnlyB'), countOnlyB),
+            summaryBadge('s', 'ok', t('sSame'), countSame),
+            summaryBadge('ta', 'deleted', t('sToolsA'), countToolsOnlyA),
+            summaryBadge('tb', 'added', t('sToolsB'), countToolsOnlyB),
           ),
         )
 
@@ -1062,6 +1275,7 @@ window.__ModuleLoader__.load({
               key: 'head',
               type: 'button',
               style: css.rowHead,
+              'aria-expanded': open,
               onClick: () => toggle(setOpenGroups, group.key),
             },
             h('span', { style: css.caret }, open ? '▾' : '▸'),
@@ -1083,6 +1297,7 @@ window.__ModuleLoader__.load({
                       key: 'head',
                       type: 'button',
                       style: css.rowHead,
+                      'aria-expanded': expanded,
                       onClick: () => toggle(setOpenRows, rowKey),
                     },
                     h('span', { style: css.caret }, expanded ? '▾' : '▸'),
@@ -1130,6 +1345,7 @@ window.__ModuleLoader__.load({
                     key: 'head',
                     type: 'button',
                     style: css.rowHead,
+                    'aria-expanded': expanded,
                     onClick: () => toggle(setOpenTools, rowKey),
                   },
                   h('span', { style: css.caret }, expanded ? '▾' : '▸'),
@@ -1195,19 +1411,20 @@ window.__ModuleLoader__.load({
         }
 
         const dirty = draft !== livePrefix
-        const warnings = []
-        warnings.push(h('span', { key: 'scope' }, t('warnScope')))
-        if (persona && persona.complete === true) warnings.push(h('span', { key: 'complete' }, t('warnComplete')))
 
         const children = []
-        children.push(
-          h(
-            'div',
-            { key: 'warn', style: css.warnBar },
-            h('span', { style: css.warnBarTitle }, t('notesTitle')),
-            warnings,
-          ),
-        )
+        // warnScope 只是范围说明：改成 muted 小字，不再占一个常显色块。
+        children.push(h('div', { key: 'scope', style: css.muted }, t('warnScope')))
+        if (persona && persona.complete === true) {
+          children.push(
+            h(
+              'div',
+              { key: 'complete', style: css.warnBar },
+              h('span', { style: css.warnBarTitle }, t('notesTitle')),
+              h('span', null, t('warnComplete')),
+            ),
+          )
+        }
         children.push(
           h(
             'div',
@@ -1274,6 +1491,23 @@ window.__ModuleLoader__.load({
 
       const brokenText = selectedPreset && selectedPreset.broken ? clip(safeStringify(selectedPreset.broken), 200) : ''
 
+      // 「分节 N / 上下文 M / 工具 K」上移到标题行，不再塞在全文块头里。
+      const headerPrompt =
+        tab === 'prompt' && promptData && asString(promptData.presetId) === asString(selectedId) ? promptData : null
+      const headerCounts =
+        headerPrompt && headerPrompt.counts && typeof headerPrompt.counts === 'object' ? headerPrompt.counts : {}
+      const headerSections = headerPrompt && Array.isArray(headerPrompt.sections) ? headerPrompt.sections : []
+      const headerContexts = headerPrompt && Array.isArray(headerPrompt.contexts) ? headerPrompt.contexts : []
+      const headerTools = headerPrompt && Array.isArray(headerPrompt.tools) ? headerPrompt.tools : []
+      const countsText =
+        headerPrompt === null
+          ? ''
+          : `${t('sectionsTitle')} ${countTotal(headerCounts, 'sections', headerSections)} · ${t('contextsLabel')} ${countTotal(
+              headerCounts,
+              'contexts',
+              headerContexts,
+            )} · ${t('toolsLabel')} ${countTotal(headerCounts, 'tools', headerTools)}`
+
       const header = h(
         'div',
         { style: css.header },
@@ -1286,6 +1520,7 @@ window.__ModuleLoader__.load({
             h('span', { style: css.title }, t('title')),
             selectedPreset && selectedPreset.isDefault === true ? h(Badge, { tone: 'brand' }, t('badgeDefault')) : null,
             selectedPreset && selectedPreset.broken ? h(Badge, { tone: 'error' }, t('badgeBroken')) : null,
+            countsText !== '' ? h('span', { key: 'counts', style: css.dim }, countsText) : null,
           ),
           h(
             'div',
@@ -1358,7 +1593,7 @@ window.__ModuleLoader__.load({
         tabs,
         h('div', { style: css.body }, body),
         rosterError !== '' && roster !== null ? h('div', { style: css.error }, rosterError) : null,
-        toast !== '' ? h('div', { style: css.toast }, toast) : null,
+        toast !== '' ? h('div', { style: css.toast, role: 'status', 'aria-live': 'polite' }, toast) : null,
       )
     }
 

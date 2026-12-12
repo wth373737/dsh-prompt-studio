@@ -306,6 +306,8 @@ export function apply(ctx) {
                     changed: sections.filter((row) => row.status === 'changed').length,
                     onlyA: sections.filter((row) => row.status === 'only-a').length,
                     onlyB: sections.filter((row) => row.status === 'only-b').length,
+                    // `same` 必须一起下发：客户端不能只从「没有变化」的差集里推出来。
+                    same: sections.filter((row) => row.status === 'same').length,
                     toolsOnlyA: tools.filter((tool) => tool.status === 'only-a').length,
                     toolsOnlyB: tools.filter((tool) => tool.status === 'only-b').length,
                   },
@@ -326,7 +328,7 @@ export function apply(ctx) {
               const row = findPresetEntry(editor, presetId)
               if (row === undefined) throw Object.assign(new Error(`找不到 preset-${presetId} 这一行`), { code: 'no-entry' })
               if (findPersonaRow(row.config?.plugins) === undefined) {
-                throw Object.assign(new Error('该模式没有 dsh-persona 行，提示词由组件自身提供，无法在这里编辑'), { code: 'no-persona' })
+                throw Object.assign(new Error('该预设没有 dsh-persona 行，提示词由组件自身提供，无法在这里编辑'), { code: 'no-persona' })
               }
               await editor.edit(row.entry, (current) => {
                 // `edit()` receives the bare config object on this build; keep
