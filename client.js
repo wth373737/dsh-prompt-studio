@@ -245,6 +245,24 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 字符数按 Unicode 码点计：直接取 `.length` 是 UTF-16 码元数，中文之外
+     * 的 emoji / 增补平面字符会被算成 2，中英混排的计数会虚高。
+     */
+    function charCount(value) {
+      const text = asString(value)
+      let total = 0
+      for (let index = 0; index < text.length; index += 1) {
+        const unit = text.charCodeAt(index)
+        if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < text.length) {
+          const next = text.charCodeAt(index + 1)
+          if (next >= 0xdc00 && next <= 0xdfff) index += 1
+        }
+        total += 1
+      }
+      return total
+    }
+
+    /**
      * 汇总计数：宿主下发的 counts 优先，缺失时从已下发的 sections / tools
      * 自算。`same` 曾经只靠宿主给，客户端兜底成 0，导致「相同」恒为 0。
      */
@@ -449,6 +467,9 @@ window.__ModuleLoader__.load({
         fontSize: 12,
         color: 'var(--dsw-alias-label-primary)',
         background: 'var(--dsw-alias-markdown-inline-code)',
+        // markdown-inline-code 在浅色下是 rgb(250,250,250)，和白卡片几乎无差；
+        // 加一圈 border-l2 才能看出是胶囊（比换底色更清楚的方案）。
+        border: '1px solid var(--dsw-alias-border-l2)',
         borderRadius: 4,
         padding: '0 4px',
         whiteSpace: 'nowrap',
@@ -475,6 +496,9 @@ window.__ModuleLoader__.load({
         lineHeight: 1.55,
         whiteSpace: 'pre-wrap',
         wordBreak: 'break-word',
+        // markdown-code-block 浅色是 rgb(249,250,251)，和白卡片几乎无差：
+        // 底色保留，另加一圈 border-l2 划出代码块边界。
+        border: '1px solid var(--dsw-alias-border-l2)',
         // 只保留页面这一层滚动：嵌套 maxHeight/overflow 会做出三层滚动条。
       },
       desc: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12, paddingLeft: 18 },
@@ -483,7 +507,9 @@ window.__ModuleLoader__.load({
         fontSize: 12,
         padding: '6px 10px',
         borderRadius: 6,
-        background: 'var(--dsw-alias-bg-layer-2)',
+        // bg-layer-1 与 -2 在浅色下同值（都是 #fff），说明条没有层次；
+        // bg-module-platform 浅 rgb(245,246,247) / 深 rgb(53,54,56)。
+        background: 'var(--dsw-alias-bg-module-platform)',
         border: '1px solid var(--dsw-alias-border-l1)',
       },
       warnBar: {
@@ -501,7 +527,9 @@ window.__ModuleLoader__.load({
       },
       warnBarTitle: { fontWeight: 600 },
       error: { color: 'var(--dsw-alias-state-error-primary)', fontSize: 12 },
-      ok: { color: 'var(--dsw-alias-state-success-primary)', fontSize: 12 },
+      /** 文案会切换的按钮：固定最小宽度，只换文字，不换 padding。 */
+      buttonWide: { minWidth: 88, textAlign: 'center' },
+      buttonNarrow: { minWidth: 80, textAlign: 'center' },
       badge: {
         display: 'inline-block',
         border: '1px solid var(--dsw-alias-border-l2)',
@@ -553,7 +581,8 @@ window.__ModuleLoader__.load({
         alignItems: 'center',
         padding: '6px 10px',
         borderRadius: 6,
-        background: 'var(--dsw-alias-bg-layer-2)',
+        // 说明条/汇总条用 bg-module-platform：layer-1/-2 在浅色下同值，撑不出层次。
+        background: 'var(--dsw-alias-bg-module-platform)',
         border: '1px solid var(--dsw-alias-border-l1)',
         position: 'sticky',
         top: 0,
@@ -679,6 +708,7 @@ window.__ModuleLoader__.load({
       const cacheRef = useRef({})
       const toastTimer = useRef(0)
       const copyTimer = useRef(0)
+      const tabRefs = useRef({})
 
       const showToast = useCallback((text) => {
         setToast(text)
@@ -886,11 +916,17 @@ window.__ModuleLoader__.load({
           },
           presets.map((preset) => {
             const id = asString(preset && preset.id)
-            const marks = []
-            if (preset && preset.isDefault === true) marks.push(t('badgeDefault'))
-            if (preset && preset.broken) marks.push(t('badgeBroken'))
-            const suffix = marks.length > 0 ? ` · ${marks.join(' · ')}` : ''
-            return h('option', { key: id, value: id }, `${asString(preset && preset.name, id)}${suffix}`)
+            const isDefault = preset && preset.isDefault === true
+            const broken = preset && preset.broken
+            // 标题旁已有「默认」徽标，这里只用括号小字 + title，
+            // 不再叠一个同样显眼的「· 默认」后缀。
+            const suffix = `${isDefault ? ` (${t('badgeDefault')})` : ''}${broken ? ` · ${t('badgeBroken')}` : ''}`
+            const title = [isDefault ? t('badgeDefault') : '', broken ? t('badgeBroken') : ''].filter((part) => part !== '').join(' · ')
+            return h(
+              'option',
+              { key: id, value: id, title: title === '' ? undefined : title },
+              `${asString(preset && preset.name, id)}${suffix}`,
+            )
           }),
         )
       }
@@ -905,7 +941,11 @@ window.__ModuleLoader__.load({
             { style: css.toolbar },
             h(
               'button',
-              { style: css.button, onClick: () => setReloadTick((value) => value + 1), disabled: rosterBusy },
+              {
+                style: Object.assign({}, css.button, css.buttonWide),
+                onClick: () => setReloadTick((value) => value + 1),
+                disabled: rosterBusy,
+              },
               rosterBusy ? t('loading') : t('retry'),
             ),
           ),
@@ -928,6 +968,8 @@ window.__ModuleLoader__.load({
         }
         const data = promptData
         const rendered = asString(data.rendered)
+        // 每次渲染只算一次码点数，不重复遍历。
+        const renderedChars = charCount(rendered)
         const sections = Array.isArray(data.sections) ? data.sections : []
         const contexts = Array.isArray(data.contexts) ? data.contexts : []
         const notes = Array.isArray(data.notes) ? data.notes : []
@@ -1065,11 +1107,14 @@ window.__ModuleLoader__.load({
                 },
                 h('span', { style: css.caret }, renderedOpen ? '▾' : '▸'),
                 h('span', { style: css.blockTitle }, t('renderedTitle')),
-                h('span', { style: css.muted }, `${rendered.length} ${t('chars')}`),
+                h('span', { style: css.muted }, `${renderedChars} ${t('chars')}`),
               ),
               h(
                 'button',
-                { style: css.button, onClick: () => void copyRendered(rendered) },
+                {
+                  style: Object.assign({}, css.button, css.buttonNarrow),
+                  onClick: () => void copyRendered(rendered),
+                },
                 copied ? t('copied') : t('copy'),
               ),
             ),
@@ -1431,7 +1476,7 @@ window.__ModuleLoader__.load({
             { key: 'head', style: css.blockHead },
             h('span', { style: css.blockTitle }, t('personaPrefix')),
             persona && persona.complete === true ? h(Badge, { key: 'c', tone: 'warn' }, t('badgeComplete')) : null,
-            h('span', { key: 'chars', style: css.muted }, `${draft.length} ${t('chars')}`),
+            h('span', { key: 'chars', style: css.muted }, `${charCount(draft)} ${t('chars')}`),
             dirty ? h(Badge, { key: 'dirty', tone: 'warn' }, t('badgeDirty')) : h('span', { key: 'same', style: css.muted }, t('editUnchanged')),
           ),
         )
@@ -1452,7 +1497,7 @@ window.__ModuleLoader__.load({
             h(
               'button',
               {
-                style: Object.assign({}, css.primary, dirty && !saveBusy ? null : css.buttonDisabled),
+                style: Object.assign({}, css.primary, css.buttonWide, dirty && !saveBusy ? null : css.buttonDisabled),
                 disabled: !dirty || saveBusy,
                 onClick: () => void save(),
               },
@@ -1469,7 +1514,7 @@ window.__ModuleLoader__.load({
             ),
             h(
               'button',
-              { style: css.button, onClick: () => setReloadTick((value) => value + 1) },
+              { style: Object.assign({}, css.button, css.buttonWide), onClick: () => setReloadTick((value) => value + 1) },
               t('refresh'),
             ),
             h('span', { style: css.dim }, asString(persona && persona.prefixSection)),
@@ -1529,7 +1574,11 @@ window.__ModuleLoader__.load({
             presetSelect(selectedId, setSelectedId, 'preset'),
             h(
               'button',
-              { style: css.button, disabled: rosterBusy, onClick: () => setReloadTick((value) => value + 1) },
+              {
+                style: Object.assign({}, css.button, css.buttonWide),
+                disabled: rosterBusy,
+                onClick: () => setReloadTick((value) => value + 1),
+              },
               rosterBusy ? t('loading') : t('refresh'),
             ),
           ),
@@ -1551,9 +1600,24 @@ window.__ModuleLoader__.load({
           : null,
       )
 
+      /**
+       * ←/→ 在四个 tab 之间移动：同时切换选中（aria-selected 由 tab 状态
+       * 反映）并把焦点移到新 tab 上，键盘用户不用再按一次 Tab。
+       */
+      function moveTabFocus(event, key) {
+        const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+        if (step === 0) return
+        event.preventDefault()
+        const index = TAB_KEYS.indexOf(key)
+        const nextKey = TAB_KEYS[(index + step + TAB_KEYS.length) % TAB_KEYS.length]
+        setTab(nextKey)
+        const node = tabRefs.current[nextKey]
+        if (node && typeof node.focus === 'function') node.focus()
+      }
+
       const tabs = h(
         'div',
-        { style: css.tabs, role: 'tablist' },
+        { style: css.tabs, role: 'tablist', 'aria-label': t('title') },
         TAB_KEYS.map((key) => {
           const label =
             key === 'prompt'
@@ -1569,10 +1633,18 @@ window.__ModuleLoader__.load({
             {
               key,
               type: 'button',
+              id: `prompt-studio-tab-${key}`,
               role: 'tab',
               'aria-selected': active,
+              'aria-controls': `prompt-studio-panel-${key}`,
+              // roving tabindex：Tab 键只停在当前选中的那一项上。
+              tabIndex: active ? 0 : -1,
+              ref: (node) => {
+                tabRefs.current[key] = node
+              },
               style: active ? Object.assign({}, css.tab, css.tabActive) : css.tab,
               onClick: () => setTab(key),
+              onKeyDown: (event) => moveTabFocus(event, key),
             },
             label,
           )
@@ -1591,7 +1663,17 @@ window.__ModuleLoader__.load({
         { style: css.root },
         header,
         tabs,
-        h('div', { style: css.body }, body),
+        h(
+          'div',
+          {
+            style: css.body,
+            id: `prompt-studio-panel-${tab}`,
+            role: 'tabpanel',
+            'aria-labelledby': `prompt-studio-tab-${tab}`,
+            tabIndex: 0,
+          },
+          body,
+        ),
         rosterError !== '' && roster !== null ? h('div', { style: css.error }, rosterError) : null,
         toast !== '' ? h('div', { style: css.toast, role: 'status', 'aria-live': 'polite' }, toast) : null,
       )

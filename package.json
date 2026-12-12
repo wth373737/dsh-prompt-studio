@@ -1,8 +1,26 @@
 {
   "name": "@local/dsh-prompt-studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
+  "description": "DSH 设置面板里的提示词工坊：看清每个 Agent 预设真正发给模型的系统提示词，并编辑 persona 主提示词。",
   "type": "module",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "prompt",
+    "agent-preset",
+    "inspector"
+  ],
+  "author": "wth373737",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wth373737/dsh-prompt-studio.git"
+  },
+  "homepage": "https://github.com/wth373737/dsh-prompt-studio#readme",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
